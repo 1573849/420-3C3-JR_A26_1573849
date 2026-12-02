@@ -2,7 +2,7 @@
 
 # GOOGLE CLOUD
 # -------------------------------------------------------------------------------
-# Installer la machien Linux locales
+# Installer la machine Linux locale
 wsl --install
 
 sudo apt-get update
@@ -45,13 +45,10 @@ gcloud compute instances create vm-main-1573849 \
 # Vérifier l'installation de la VM
 gcloud compute instances list
 
-# Démarrer la VM
-glcoud compute instances start vm-main-1573849 --zone=northamerica-northeast1-a
-
-
 # FIREWALL GCLOUD
 # -------------------------------------------------------------------------------
-# Ouvrir le port 22 dans Google Cloud pour la connexion ssh
+# SSH
+# Ouvrir le port 22 dans Google Cloud pour la connexion SSH
 gcloud compute firewall-rules create allow-ssh \
 --network=default \
 --direction=INGRESS \
@@ -61,6 +58,7 @@ gcloud compute firewall-rules create allow-ssh \
 # Vérifier l'ajout de la règle ssh
 gcloud compute firewall-rules describe allow-ssh
 
+# HTTP
 # Ouvrir le port 80 seulement pour la VM principale (web-server)
 gcloud compute firewall-rules create allow-http \
 --network=default \
@@ -83,13 +81,46 @@ gcloud compute firewall-rules create allow-http-wordpress \
 # Vérifier l'ajout de la règle http-wordpress
 gcloud compute firewall-rules describe allow-http-wordpress
 
+# FTP
+# Ouvrir les ports 20 et 21 pour la connexion FTP seulement pour le serveur web
+gcloud compute firewall-rules create allow-ftp-20 \
+--network=default \
+--direction=INGRESS \
+--action=ALLOW \
+--rules=tcp:20 \
+--target-tags=web-server
+
+gcloud compute firewall-rules create allow-ftp-21 \
+--network=default \
+--direction=INGRESS \
+--action=ALLOW \
+--rules=tcp:21 \
+--target-tags=web-server
+
+
+# Vérifier l'ajout des règles FTP
+gcloud compute firewall-rules describe allow-ftp-20
+gcloud compute firewall-rules describe allow-ftp-21
+
+# NFS
+# Ouvrir le port 2049 pour la connexion NFS seulement pour le serveur NFS
+gcloud compute firewall-rules create allow-nfs \
+--network=default \
+--direction=INGRESS \
+--action=ALLOW \
+--rules=tcp:2049 \
+--source-ranges=0.0.0.0/0 \
+--target-tags=nfs-server
+
+# Vérifier l'ajout de la règle nfs
+gcloud compute firewall-rules describe allow-nfs
 
 # BASE DE DONNÉES
 # -------------------------------------------------------------------------------
 # Activer le service SQL dans le projet
 gcloud services enable sqladmin.googleapis.com
 
-# Créer la VM pour la base de données avec une adresse IP privé seulement
+# Créer la VM pour la base de données avec une adresse IP privée seulement
 gcloud sql instances create db-wordpress-1573849 \
 --region=northamerica-northeast1 \
 --database-version=MYSQL_9_7 \
@@ -104,30 +135,53 @@ gcloud sql instances create db-wordpress-1573849 \
 # Vérifier la création de la VM pour la base de données
 gcloud sql instances list
 
-# Créer la base de données pour wordpress
-gcloud sql databases create wordpress --instance=db-wordpress-1573849
+# Démarrer la base de données
+gcloud sql instances patch db-wordpress-1573849 --activation-policy=ALWAYS
 
 # *** Dans une VM du même réseau local que la DB ***
 # Installer mysql-client pour la connexion à la DB
 sudo apt update
 sudo apt install mysql-client
 
-# Installer un proxy pour la connexion à la DB
-curl -o cloud-sql-proxy https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.26.3/cloud-sql-proxy.linux.amd64
-chmod +x cloud-sql-proxy
-sudo install cloud-sql-proxy /usr/local/bin/cloud-sql-proxy
+# Se connecter à la base de données
+mysql -h 10.61.0.9 --port 3306 -u root -p
 
-# Démarrer le proxy
-gcloud auth application-default login
-cloud-sql-proxy --port 3306 a26-3c3-19:northamerica-northeast1:db-wordpress-1573849 --private-ip
+# Créer la base de données pour Wordpress
+CREATE DATABASE wordpress DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+SHOW DATABASES;
 
-# Se connecter à la base de données dans une autre instance du terminal de la VM
-mysql -h 127.0.0.1 --port 3306 -u root -p --get-server-public-key
-
-# Faire les modifications nécessaires à la base de données
-
+# Créer un utilisateur pour le serveur web qui aura accès à la base de données
+CREATE USER 'wp_user'@'10.162.0.5' IDENTIFIED BY 'WpPassword123!';
+GRANT ALL PRIVILEGES ON wordpress.* TO 'wp_user'@'10.162.0.5';
+FLUSH PRIVILEGES;
+SELECT User FROM mysql.user;
+EXIT;
 
 # VM SECONDAIRE
 # -------------------------------------------------------------------------------
-# Créer la VM secondaire
-# TODO
+# Créer la VM secondaire avec une adresse IP privée seulement
+gcloud compute instances create vm-secondary-1573849 \
+--zone=northamerica-northeast1-a \
+--machine-type=e2-micro \
+--boot-disk-size=10GB \
+--image-family=ubuntu-2404-lts-amd64 \
+--image-project=ubuntu-os-cloud \
+--provisioning-model=SPOT \
+--instance-termination-action=STOP \
+--tags=nfs-server
+
+# Vérifier l'installation de la VM
+gcloud compute instances list
+
+# --------------------------------------------------------------
+# !!! IMPORTANT !!!
+# --------------------------------------------------------------
+# Faire l'installation dans la VM secondaire avant de poursuivre
+
+# Supprimer l'adresse IP publique de la VM
+gcloud compute instances delete-access-config vm-secondary-1573849 \
+--zone=northamerica-northeast1-a \
+--access-config-name=external-nat
+
+# Confirmer la modification
+gcloud compute instances list
