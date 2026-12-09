@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# Script à exécuter dans une machine WSL locale à moins d'instruction contraire
+
 # GOOGLE CLOUD
 # -------------------------------------------------------------------------------
 # Installer la machine Linux locale
@@ -44,6 +46,7 @@ gcloud compute instances create vm-main-1573849 \
 
 # Vérifier l'installation de la VM
 gcloud compute instances list
+
 
 # FIREWALL GCLOUD
 # -------------------------------------------------------------------------------
@@ -97,7 +100,6 @@ gcloud compute firewall-rules create allow-ftp-21 \
 --rules=tcp:21 \
 --target-tags=web-server
 
-
 # Vérifier l'ajout des règles FTP
 gcloud compute firewall-rules describe allow-ftp-20
 gcloud compute firewall-rules describe allow-ftp-21
@@ -114,6 +116,7 @@ gcloud compute firewall-rules create allow-nfs \
 
 # Vérifier l'ajout de la règle nfs
 gcloud compute firewall-rules describe allow-nfs
+
 
 # BASE DE DONNÉES
 # -------------------------------------------------------------------------------
@@ -138,7 +141,7 @@ gcloud sql instances list
 # Démarrer la base de données
 gcloud sql instances patch db-wordpress-1573849 --activation-policy=ALWAYS
 
-# *** Dans une VM du même réseau local que la DB ***
+# === Dans la VM principale ===
 # Installer mysql-client pour la connexion à la DB
 sudo apt update
 sudo apt install mysql-client
@@ -151,11 +154,13 @@ CREATE DATABASE wordpress DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_
 SHOW DATABASES;
 
 # Créer un utilisateur pour le serveur web qui aura accès à la base de données
+# * Attention de bien utiliser l'adresse IP privée de la VM principale
 CREATE USER 'wp_user'@'10.162.0.5' IDENTIFIED BY 'WpPassword123!';
 GRANT ALL PRIVILEGES ON wordpress.* TO 'wp_user'@'10.162.0.5';
 FLUSH PRIVILEGES;
 SELECT User FROM mysql.user;
 EXIT;
+
 
 # VM SECONDAIRE
 # -------------------------------------------------------------------------------
@@ -173,15 +178,49 @@ gcloud compute instances create vm-secondary-1573849 \
 # Vérifier l'installation de la VM
 gcloud compute instances list
 
+# Créer le bucket Google Cloud pour faire des backups de la VM secondaire
+gcloud storage buckets create gs://bucket-tp-1573849 \
+--location=northamerica-northeast1 \
+--default-storage-class=STANDARD \
+--uniform-bucket-level-access
+
+# Vérifier la création du bucket
+gcloud storage buckets list
+
+# Créer un compte de service pour que la VM secondaire puisse écrire dans le bucket
+gcloud iam service-accounts create vm-backup-writer \
+ --display-name="VM Backup Writer"
+
+gcloud storage buckets add-iam-policy-binding gs://bucket-tp-1573849 \
+ --member="serviceAccount:vm-backup-writer@a26-3c3-19.iam.gserviceaccount.com" \
+ --role="roles/storage.objectViewer"
+
+gcloud storage buckets add-iam-policy-binding gs://bucket-tp-1573849 \
+ --member="serviceAccount:vm-backup-writer@a26-3c3-19.iam.gserviceaccount.com" \
+ --role="roles/storage.objectCreator"
+
+# Arrêter la VM secondaire avant de poursuivre
+gcloud compute instances stop vm-secondary-1573849 --zone=northamerica-northeast1-a
+
+# Assigner le compte de service à la VM secondaire
+gcloud compute instances set-service-account vm-secondary-1573849  \
+--zone=northamerica-northeast1-a \
+--service-account="vm-backup-writer@a26-3c3-19.iam.gserviceaccount.com" \
+--scopes=cloud-platform
+
+# Redémarrer la VM
+gcloud compute instances start vm-secondary-1573849 --zone=northamerica-northeast1-a
+
 # --------------------------------------------------------------
-# !!! IMPORTANT !!!
+# Cause des problèmes avec la sauvegarde vers Google Cloud
 # --------------------------------------------------------------
 # Faire l'installation dans la VM secondaire avant de poursuivre
+# * Voir le script 'vm-secondary-1573849.sh'
 
 # Supprimer l'adresse IP publique de la VM
-gcloud compute instances delete-access-config vm-secondary-1573849 \
---zone=northamerica-northeast1-a \
---access-config-name=external-nat
+#gcloud compute instances delete-access-config vm-secondary-1573849 \
+#--zone=northamerica-northeast1-a \
+#--access-config-name=external-nat
 
 # Confirmer la modification
-gcloud compute instances list
+#gcloud compute instances list

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Démarrer la VM
+# Démarrer la VM si elle ne l'est pas déjà
 glcoud compute instances start vm-main-1573849 --zone=northamerica-northeast1-a
 
 # Se connecter à la VM en SSH
@@ -25,14 +25,14 @@ sudo systemctl status php*
 
 # SITE WEB NGINX
 # -------------------------------------------------------------------------------
-# *** Dans WLS ***
+# === Dans WLS ===
 # Transférer les fichiers de Windows vers le dossier home de la machine Linux (WSL)
 code .
 
 # Transférer les fichiers du site par défaut vers la VM
 gcloud compute scp ~/site-web-default.zip vm-main-1573849:/tmp/
 
-# *** Dans la VM ***
+# === Dans la VM ===
 # Écraser les fichiers du site par défaut
 cd /var/www/html
 sudo unzip /tmp/site-web-default.zip
@@ -235,11 +235,95 @@ CONTENU
 # Redémarrer le service vsftpd
 sudo systemctl restart vsftpd
 
-# *** Dans un terminal PowerShell ***
+# === Dans un terminal PowerShell ===
 # Tenter de se connecter
 ftp 34.47.56.217
 # User: ftp-1573849
 # Password: Travail123456789!
+
+
+# SSH
+# -------------------------------------------------------------------------------
+# * Attention : Cette section se fait conjointement entre la machine locale et la VM principale
+
+# === Dans la machien WLS locale ===
+# Générer un clé SSH pour l'utilisateur 'tech'
+# * Laisser le champs de mot de passe vide
+ssh-keygen -t ed25519 -f ~/.ssh/id_tech
+
+# Valider la création des clés privées et publiques
+ls -la ~/.ssh/
+
+# === Dans la VM principale ===
+# Générer un certificat autoritaire sur le serveur
+sudo ssh-keygen -t ed25519 -f /etc/ssh/ssh_validation_ca
+
+# Valider la création du certificat
+ls -la /etc/ssh
+
+# Configurer le certification comme certificat de signature du serveur
+sudo nano /etc/ssh/sshd_config
+
+<< 'AJOUT'
+TrustedUserCAKeys /etc/ssh/ssh_validation_ca.pub
+AJOUT
+
+# Valider la modification et recharger le service
+sudo sshd -t
+sudo systemctl reload ssh.service
+
+# Créer l'utilisateur tech qui se connectera avec un certificat
+sudo useradd -m -s /bin/bash tech
+sudo usermod -p '*' tech
+
+# === Dans la machine locale WLS ===
+# Voir le certificat publique généré de la machine locale et copier le contenur du fichier
+cat ~/.ssh/id_tech.pub
+
+# === Dans la VM ===
+# Coller le contenu du certificat publique dans un nouveau fichier
+sudo nano /tmp/id_tech.pub
+
+<<'EXEMPLE'
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJDEQ2a4D9sbcibw1E5bAK9KUiHQDkYon5yTtzCWIja7 root@D139-12-08300
+EXEMPLE
+
+# Valider la création du fichier
+sudo cat /tmp/id_tech.pub
+
+# Signer le certificat avec l'autorité définie plus tôt
+# * Il sera valide pour une journée
+sudo ssh-keygen -s /etc/ssh/ssh_validation_ca \
+-I tech-001 \
+-n tech \
+-V +1d \
+/tmp/id_tech.pub
+
+# Voir le contenu du certificat signé et le copier
+sudo cat /tmp/id_tech-cert.pub
+
+# === Dans la machine WLS locale ===
+# Coller le certificat signé dans la machine locale
+nano ~/.ssh/id_tech-cert.pub
+
+<<'EXEMPLE'
+ssh-ed25519-cert-v01@openssh.com 
+AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHLxAUL5oR5E5uxDYHRiGF8A2imWZZTvW4LUktI1jNyvAAAAIJDEQ2a4D9sbcibw1E5bAK9KUiHQDkYon5yTtzCWIja7
+AAAAAAAAAAAAAAABAAAACHRlY2gtMDAxAAAACAAAAAR0ZWNoAAAAAGsZtogAAAAAaxsIbwAAAAAAAACCAAAAFXBlcm1pdC1YMTEtZm9yd2FyZGluZwAAAAAAAAAXcGVybWl0LWFnZW50LWZvcndhcmRpbmc
+AAAAAAAAAFnBlcm1pdC1wb3J0LWZvcndhcmRpbmcAAAAAAAAACnBlcm1pdC1wdHkAAAAAAAAADnBlcm1pdC11c2VyLXJj
+AAAAAAAAAAAAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIB6ABd1uuxqslaYIrFqzVRPS+K0LaCfKIYOGfRflou1SAAAAUwAAAAtzc2gtZWQyNTUxOQ
+AAAEB0zZtaU0Tf9nwBsaiVA7j5CZiFoeijn2TOzcm2mcpt0H8rkKGvU9Xw+Tr19ITUrrXysWubMFuWWf+qJTTRluQA root@D139-12-08300
+EXEMPLE
+
+# Valider la création du fichier
+cat ~/.ssh/id_tech-cert.pub
+
+# Configurer les droits d'accès sur des certificats
+chmod 600 ~/.ssh/id_tech
+chmod 644 ~/.ssh/id_tech-cert.pub
+
+# Se connecter à la VM principale en SSH
+ssh -i ~/.ssh/id_tech tech@35.203.58.145
 
 
 # NFS
@@ -273,3 +357,89 @@ findmnt /var/www/html/pages
 # Ajouter un lien symbolique vers la nouvelle page
 cd /var/www/html
 sudo ln -s /var/www/html/pages/nfs.html nfs.html
+
+
+# SÉCURITÉ
+# -------------------------------------------------------------------------------
+# Installer Lynis
+sudo apt update
+sudo apt install -y lynis
+
+# Vérifier l'installation
+lynis --version
+
+# Faire une évaluation du système
+sudo lynis audit system
+
+# Consulter les avertissements et suggestions de Lynis
+sudo grep -E "^warning|^suggestion" /var/log/lynis-report.dat
+
+# --------------------------------------------------------------
+# !!! IMPORTANT !!!
+# --------------------------------------------------------------
+# === Dans la machine WSL locale ===
+# Faire un snapshot de la VM avant de poursuivre
+gcloud compute disks snapshot vm-main-1573849 \
+--zone=northamerica-northeast1-a \
+--snapshot-names=snapshot-vm-main-pre-lynis
+
+# Valider l'ajout du snapshot
+gcloud compute snapshots list
+
+# === Dans la VM principale ===
+# Mettre à jours les packages
+sudo apt update && sudo apt upgrade -y
+
+# Installer fail2ban
+sudo apt install -y fail2ban
+sudo systemctl restart fail2ban
+
+# Modifier la configuration SSH pour la rendre plus sécuritaire
+sudo nano /etc/ssh/sshd_config
+
+<< 'MODIFICATIONS'
+X11Forwarding no
+MODIFICATIONS
+
+<< 'AJOUT'
+AllowTcpForwarding no
+AllowAgentForwarding no
+LogLevel VERBOSE
+MaxAuthTries 3
+MaxSessions 2
+ClientAliveCountMax 2
+TCPKeepAlive no
+AJOUT
+
+# Redémarrer le service ssh
+sudo systemctl restart ssh
+
+# Pour consulter les détails d'une suggestion :
+<< 'COMMANDE'
+sudo lynis show details <#SUGGESTION>
+COMMANDE
+
+# DEB-0811
+# Installer apt-listchanges pour voir les changements fait lors de la mise à jour d'un package
+sudo apt install apt-listchanges
+
+# AUTH-9328
+# Modifier le umask par défaut de création des fichiers
+sudo nano /etc/login.defs
+<< 'MODIFICATION'
+UMASK           027
+MODIFICATION
+
+# BANN-7126 & BANN-7130
+# Ajouter un avertissement aux utilisateurs non-autorisés
+sudo nano /etc/issue
+sudo nano /etc/issue.net
+<< 'CONTENU'
+NOTICE: Authorized access only.
+
+This system is monitored for security and operational purposes. Activity may
+be logged and reviewed, and privacy is limited where permitted by law.
+Disconnect immediately if you are not authorized to access this system.
+
+Trespassers will be thrown in the nearest river :)
+CONTENU
