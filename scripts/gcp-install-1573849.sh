@@ -73,16 +73,28 @@ gcloud compute firewall-rules create allow-http \
 # Vérifier l'ajout de la règle http
 gcloud compute firewall-rules describe allow-http
 
-# Ouvrir le port 8080 seulement pour la VM principale (web-server)
-gcloud compute firewall-rules create allow-http-wordpress \
+# HTTPS
+# Ouvrir le port 443 seulement pour la VM principale (web-server)
+gcloud compute firewall-rules create allow-https \
 --network=default \
 --direction=INGRESS \
 --action=ALLOW \
---rules=tcp:8080 \
+--rules=tcp:443 \
 --target-tags=web-server
 
-# Vérifier l'ajout de la règle http-wordpress
-gcloud compute firewall-rules describe allow-http-wordpress
+# Vérifier l'ajout de la règle https
+gcloud compute firewall-rules describe allow-https
+
+# Ouvrir le port 8443 seulement pour la VM principale (web-server)
+gcloud compute firewall-rules create allow-https-wordpress \
+--network=default \
+--direction=INGRESS \
+--action=ALLOW \
+--rules=tcp:8443 \
+--target-tags=web-server
+
+# Vérifier l'ajout de la règle https-wordpress
+gcloud compute firewall-rules describe allow-https-wordpress
 
 # FTP
 # Ouvrir les ports 20 et 21 pour la connexion FTP seulement pour le serveur web
@@ -164,7 +176,7 @@ EXIT;
 
 # VM SECONDAIRE
 # -------------------------------------------------------------------------------
-# Créer la VM secondaire avec une adresse IP privée seulement
+# Créer la VM secondaire
 gcloud compute instances create vm-secondary-1573849 \
 --zone=northamerica-northeast1-a \
 --machine-type=e2-micro \
@@ -199,6 +211,10 @@ gcloud storage buckets add-iam-policy-binding gs://bucket-tp-1573849 \
  --member="serviceAccount:vm-backup-writer@a26-3c3-19.iam.gserviceaccount.com" \
  --role="roles/storage.objectCreator"
 
+ gcloud storage buckets add-iam-policy-binding gs://bucket-tp-1573849 \
+ --member="serviceAccount:vm-backup-writer@a26-3c3-19.iam.gserviceaccount.com" \
+ --role="roles/storage.objectUser"
+
 # Arrêter la VM secondaire avant de poursuivre
 gcloud compute instances stop vm-secondary-1573849 --zone=northamerica-northeast1-a
 
@@ -210,17 +226,3 @@ gcloud compute instances set-service-account vm-secondary-1573849  \
 
 # Redémarrer la VM
 gcloud compute instances start vm-secondary-1573849 --zone=northamerica-northeast1-a
-
-# --------------------------------------------------------------
-# Cause des problèmes avec la sauvegarde vers Google Cloud
-# --------------------------------------------------------------
-# Faire l'installation dans la VM secondaire avant de poursuivre
-# * Voir le script 'vm-secondary-1573849.sh'
-
-# Supprimer l'adresse IP publique de la VM
-#gcloud compute instances delete-access-config vm-secondary-1573849 \
-#--zone=northamerica-northeast1-a \
-#--access-config-name=external-nat
-
-# Confirmer la modification
-#gcloud compute instances list
